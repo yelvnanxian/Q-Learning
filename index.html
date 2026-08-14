@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="从零实现的 Q-Learning 迷宫机器人强化学习实验室">
+  <title>迷宫机器人 · 强化学习实验室</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="noise"></div>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">Q-LEARNING PLAYGROUND / 01</p>
+      <h1>让机器人自己<br><em>学会</em>走出迷宫。</h1>
+      <p class="intro">它一开始只会乱撞。每一次移动都会获得奖励或惩罚，直到经验累积成一条可靠的路线。</p>
+    </div>
+    <div class="hero-badge" aria-hidden="true">
+      <span>STATE</span><strong>+</strong><span>ACTION</span><strong>→</strong><span>REWARD</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="lab-panel">
+      <div class="panel-top">
+        <div>
+          <p class="section-index">实验台</p>
+          <h2>训练现场</h2>
+        </div>
+        <div class="status"><i id="statusDot"></i><span id="statusText">等待训练</span></div>
+      </div>
+
+      <div class="experiment-guide" aria-label="新手操作顺序">
+        <span class="guide-label">第一次使用</span>
+        <span><b>1</b> 单步训练</span><i>→</i>
+        <span><b>2</b> 看奖励</span><i>→</i>
+        <span><b>3</b> 看 Q 值变化</span><i>→</i>
+        <span><b>4</b> 再开始连续训练</span>
+      </div>
+
+      <div class="lab-grid">
+        <div class="maze-column">
+          <div class="maze-toolbar">
+            <div class="legend">
+              <span><i class="legend-agent"></i>机器人</span>
+              <span><i class="legend-goal"></i>终点</span>
+              <span><i class="legend-wall"></i>墙</span>
+            </div>
+            <button class="text-button" id="toggleQ">显示 Q 值</button>
+          </div>
+          <div id="maze" class="maze" role="grid" aria-label="强化学习迷宫"></div>
+          <p class="maze-note" id="actionNote">点击“开始训练”，观察机器人从随机探索到稳定寻路。</p>
+          <div class="qtable-wrap maze-qtable">
+            <div class="qtable-title"><span>已访问格子的 Q 表</span><small id="tableCount">0 个状态</small></div>
+            <div class="qtable-legend"><span><i class="legend-dot dot-unseen"></i>尚未访问</span><span><i class="legend-dot dot-best"></i>当前最高</span><span><i class="legend-dot dot-updated"></i>刚刚更新</span></div>
+            <div class="qtable" id="qTable" role="table" aria-label="实时 Q 表"></div>
+          </div>
+          <div class="timeline-card">
+            <div class="timeline-title"><span>最近动作</span><small>从左到右是机器人刚刚走过的几步</small></div>
+            <div class="timeline" id="timeline"><span class="timeline-empty">单步训练后，这里会出现动作轨迹。</span></div>
+          </div>
+        </div>
+
+        <aside class="control-column">
+          <div class="metrics">
+            <article><span>回合</span><strong id="episodeValue">0</strong></article>
+            <article><span>本轮步数</span><strong id="stepValue">0</strong></article>
+            <article><span>探索率 ε</span><strong id="epsilonValue">1.00</strong></article>
+            <article><span>成功次数</span><strong id="successValue">0</strong></article>
+          </div>
+
+          <div class="button-stack">
+            <button class="primary-button" id="startButton"><span>▶</span> 开始训练</button>
+            <div class="button-row button-row-three">
+              <button class="secondary-button" id="oneEpisodeButton">训练一回合</button>
+              <button class="secondary-button" id="stepEpisodeButton" title="只执行一个动作，然后暂停">单步训练</button>
+              <button class="secondary-button" id="demoButton">策略演示</button>
+            </div>
+            <div class="button-row">
+              <button class="ghost-button" id="resetButton">重置学习</button>
+              <button class="ghost-button" id="newMazeButton">生成新迷宫</button>
+            </div>
+          </div>
+
+          <div class="sliders">
+            <label>
+              <span>训练速度 <output id="speedOutput">中速</output></span>
+              <input id="speedInput" type="range" min="1" max="100" value="55">
+            </label>
+            <label>
+              <span>学习率 α <output id="alphaOutput">0.25</output></span>
+              <input id="alphaInput" type="range" min="0.05" max="1" step="0.05" value="0.25">
+            </label>
+            <label>
+              <span>折扣率 γ <output id="gammaOutput">0.95</output></span>
+              <input id="gammaInput" type="range" min="0" max="1" step="0.05" value="0.95">
+            </label>
+            <label>
+              <span>探索衰减 <output id="decayOutput">0.992</output></span>
+              <input id="decayInput" type="range" min="0.95" max="0.999" step="0.001" value="0.992">
+            </label>
+          </div>
+
+          <div class="live-learning">
+            <div class="live-heading">
+              <div><p class="section-index">实时记忆</p><h3>机器人现在记住了什么？</h3></div>
+              <p>四个数字是机器人对四个方向的信心分数。</p>
+            </div>
+            <div class="live-grid">
+              <div class="state-insight">
+                <div class="state-title"><span>刚刚更新的状态 Q 值</span><strong id="liveState">等待训练</strong></div>
+                <div class="q-bars" id="qBars">
+                  <div class="q-bar"><span>↑ 上</span><b id="qUp">0.000</b><i><em id="qUpFill"></em></i></div>
+                  <div class="q-bar"><span>→ 右</span><b id="qRight">0.000</b><i><em id="qRightFill"></em></i></div>
+                  <div class="q-bar"><span>↓ 下</span><b id="qDown">0.000</b><i><em id="qDownFill"></em></i></div>
+                  <div class="q-bar"><span>← 左</span><b id="qLeft">0.000</b><i><em id="qLeftFill"></em></i></div>
+                </div>
+                <div class="policy-callout" id="policyCallout">
+                  <div class="policy-main"><span>下一状态</span><b id="policyState">等待训练</b><span>推荐</span><strong id="policyAction">—</strong><em id="policyValue">Q = —</em></div>
+                  <div class="next-q-values" id="nextQValues">↑ —　→ —　↓ —　← —</div>
+                </div>
+                <div class="decision-reason" id="decisionReason">机器人还没有做出第一次选择。</div>
+              </div>
+              <div class="update-card">
+                <p class="mini-label">这一笔记忆怎样改写</p>
+                <div class="update-equation"><span id="updateState">状态</span><b id="updateAction">动作</b><span class="eq-arrow">→</span><strong id="updateDelta">等待更新</strong></div>
+                <div class="update-numbers">
+                  <div><span>修改前 Q</span><b id="qBefore">—</b></div>
+                  <div><span>目标值</span><b id="qTarget">—</b></div>
+                  <div><span>修改后 Q</span><b id="qAfter">—</b></div>
+                </div>
+                <div class="numeric-formula" id="numericFormula">完成一次动作后，这里会把公式替换成真实数字。</div>
+                <p class="plain-explain" id="plainExplain">机器人每次都会把这次奖励，和未来可能得到的奖励合在一起重新打分。</p>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="analysis-grid">
+      <article class="chart-card">
+        <div class="card-heading">
+          <div><p class="section-index">学习曲线</p><h2>它有没有进步？</h2></div>
+          <span class="chart-key"><i></i>最近 100 回合步数</span>
+        </div>
+        <canvas id="chart" height="240" aria-label="每回合步数折线图"></canvas>
+        <p id="chartEmpty" class="chart-empty">完成第一个回合后，这里会出现学习曲线。</p>
+      </article>
+
+      <article class="formula-card">
+        <p class="section-index">核心公式</p>
+        <h2>Q 值怎样更新？</h2>
+        <div class="formula">Q(s,a) ← Q(s,a) + α [r + γ max Q(s′,a′) − Q(s,a)]</div>
+        <div class="formula-notes">
+          <p><b>Q(s,a)</b><span>在状态 s 做动作 a 的长期价值</span></p>
+          <p><b>α 学习率</b><span>新经验覆盖旧认知的速度</span></p>
+          <p><b>γ 折扣率</b><span>机器人有多看重未来奖励</span></p>
+          <p><b>ε 探索率</b><span>随机试路而非选择最优动作的概率</span></p>
+        </div>
+      </article>
+    </section>
+
+    <section class="how-it-works">
+      <p class="section-index">一个回合内发生的事</p>
+      <div class="steps">
+        <article><span>01</span><h3>观察状态</h3><p>机器人把自己所在的格子作为当前状态 s。</p></article>
+        <article><span>02</span><h3>选择动作</h3><p>按 ε-greedy 策略探索，或选择当前 Q 值最大的方向。</p></article>
+        <article><span>03</span><h3>获得反馈</h3><p>撞墙 −0.2、移动 −0.04、抵达终点 +1。</p></article>
+        <article><span>04</span><h3>更新经验</h3><p>用奖励和未来价值修正 Q 表，开始下一步。</p></article>
+      </div>
+    </section>
+
+    <section class="learning-guide">
+      <div class="guide-heading">
+        <div>
+          <p class="section-index">新手导览</p>
+          <h2>边玩边读懂代码</h2>
+        </div>
+        <p class="guide-lead">不需要先学会编程。把机器人每次移动拆成几个小问题，就能看懂强化学习是怎样工作的。</p>
+      </div>
+
+      <div class="concept-grid">
+        <article class="concept-card concept-world">
+          <span class="concept-number">01</span><div class="concept-icon">▦</div>
+          <h3>环境：迷宫世界</h3>
+          <p>迷宫像一个有规则的游戏裁判。它不替机器人思考，只告诉机器人：走完这一步后到了哪里、得了多少分。</p>
+          <code>MazeEnvironment</code>
+        </article>
+        <article class="concept-card concept-robot">
+          <span class="concept-number">02</span><div class="concept-icon">●</div>
+          <h3>智能体：迷宫机器人</h3>
+          <p>机器人每次只做一个决定：上、右、下、左。它把每次尝试的结果写进自己的“小笔记本”。</p>
+          <code>QLearningAgent</code>
+        </article>
+        <article class="concept-card concept-memory">
+          <span class="concept-number">03</span><div class="concept-icon">↗</div>
+          <h3>记忆：Q 表</h3>
+          <p>Q 表不是路线地图，而是“在这个格子往哪个方向走有多值得”的评分表。分数越高，越值得尝试。</p>
+          <code>qTable: 状态 → [上, 右, 下, 左]</code>
+        </article>
+        <article class="concept-card concept-loop">
+          <span class="concept-number">04</span><div class="concept-icon">↻</div>
+          <h3>训练：不断试错</h3>
+          <p>观察位置 → 选择动作 → 获得奖励 → 修改评分。重复很多回合后，好的方向会被保留下来。</p>
+          <code>trainStep()</code>
+        </article>
+      </div>
+
+      <div class="inspector-card">
+        <div class="inspector-heading">
+          <div><p class="section-index">实时拆解</p><h2>刚才这一步发生了什么？</h2></div>
+          <span class="inspector-hint">点击“训练一回合”逐步观察</span>
+        </div>
+        <div class="inspector-flow">
+          <div class="inspect-item"><span>机器人在哪</span><strong id="inspectBefore">等待动作</strong><small>当前状态 s</small></div>
+          <div class="inspect-arrow">→</div>
+          <div class="inspect-item"><span>它做了什么</span><strong id="inspectAction">等待动作</strong><small>动作 a</small></div>
+          <div class="inspect-arrow">→</div>
+          <div class="inspect-item"><span>环境打几分</span><strong id="inspectReward">等待动作</strong><small>奖励 r</small></div>
+          <div class="inspect-arrow">→</div>
+          <div class="inspect-item"><span>下一步到了哪</span><strong id="inspectAfter">等待动作</strong><small>下一状态 s′</small></div>
+        </div>
+        <div class="update-explain" id="updateExplain">完成一次动作后，这里会用大白话解释 Q 值怎样被改写。</div>
+      </div>
+
+      <div class="reading-route">
+        <div class="route-title"><p class="section-index">源码阅读路线</p><h3>建议按这个顺序打开文件</h3></div>
+        <div class="route-list">
+          <div><b>1</b><span><strong>先看环境</strong><small><code>src/rl.js</code> · <code>MazeEnvironment.step()</code><br>理解墙、奖励和终点。</small></span></div>
+          <div><b>2</b><span><strong>再看大脑</strong><small><code>src/rl.js</code> · <code>QLearningAgent.update()</code><br>理解 Q 表和公式。</small></span></div>
+          <div><b>3</b><span><strong>最后看循环</strong><small><code>src/app.js</code> · <code>trainStep()</code><br>理解这些模块怎样串起来。</small></span></div>
+          <div><b>4</b><span><strong>自己做实验</strong><small>改奖励、α、γ、ε，先猜结果，再运行验证。</small></span></div>
+        </div>
+      </div>
+
+      <div class="beginner-note">
+        <span class="note-mark">?</span>
+        <div><strong>遇到陌生词不用停下来查。</strong><p>把 state 想成“机器人现在的位置”，action 想成“它要按哪个方向键”，reward 想成“游戏裁判给的分数”。先看现象，再回头看名词，学习会轻松很多。</p></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>FROM SCRATCH · VANILLA JAVASCRIPT · TABULAR Q-LEARNING</footer>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>
